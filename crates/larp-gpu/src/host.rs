@@ -2226,6 +2226,11 @@ fn create() -> windows::core::Result<Host> {
         let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
             .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
             .ok();
+        // NVIDIA's graphics stages read user data at rows the driver cannot know
+        // (`larp_shader::emit::USER_ZERO`), whichever way the device was chosen.
+        larp_shader::emit::set_host_nvidia(
+            adapter.as_ref().and_then(|a| a.GetDesc1().ok()).is_some_and(|d| d.VendorId == 0x10de),
+        );
         if native {
             set_windows_identity(adapter.as_ref().and_then(|adapter| windows_pipeline_identity(adapter, pix)));
         }
@@ -9442,13 +9447,15 @@ impl Host {
     /// Tile mappings of reserved buffers (`crate::sparse`) go to the
     /// graphics queue ahead of the submission's lists: `send` puts them on
     /// the queue it is given. With `unmaps` (mappings taken out) the queue
-    /// goes behind every compute flight in the air first
-    /// ([`Host::graphics_send`]): a list that holds nothing of the tiles
-    /// may still run there. New mappings need no wait: nothing sent before
-    /// them reaches their tiles. Either way the send is marked, so that every
-    /// compute submission from here on goes behind it ([`Host::sends_signal`]).
+    /// goes behind every copy-queue write sent so far and every compute
+    /// flight ([`Host::behind_copies`], [`Host::graphics_send`]): a list
+    /// that holds nothing of the tiles may still read or write them there.
+    /// New mappings need no wait: nothing sent before them reaches their
+    /// tiles. Either way the send is marked, so that every compute submission
+    /// from here on goes behind it ([`Host::sends_signal`]).
     pub(crate) fn tiles_send(&self, unmaps: bool, send: impl FnOnce(&ID3D12CommandQueue)) {
         if unmaps {
+            self.behind_copies(crate::queues::GRAPHICS);
             self.graphics_send(crate::queues::SEND_TILES, |_| false);
         } else {
             self.sends_made.store(true, Ordering::Relaxed);

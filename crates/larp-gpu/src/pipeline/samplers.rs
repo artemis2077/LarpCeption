@@ -61,6 +61,13 @@ const TITLE: [Words; 25] = [
     [0x15, 0x3, 0x3, 0x1, 0x0, 0x1, 0x1, 0x0, 0x0, 0x41400000],
 ];
 
+/// Part of the name of every blob with static samplers ([`places`]). Bumped
+/// when a release must pass over the blobs with static samplers written
+/// before it on native Windows NVIDIA, without touching the serialized root
+/// signatures or the driver's own shader cache. The old blobs stay on disk
+/// under names no longer asked for. (Ported from larpcity/larp #2206.)
+const GENERATION: u32 = 1;
+
 /// The samplers made, by place, and their root signatures: kept, so that the
 /// driver keeps the places.
 struct Made {
@@ -108,6 +115,7 @@ pub(crate) fn places(device: &ID3D12Device, samplers: &[StaticSampler]) -> Vec<u
     };
     let mut made = made.lock().unwrap_or_else(|e| e.into_inner());
     let mut name = b"sampler places".to_vec();
+    name.extend(GENERATION.to_le_bytes());
     for s in samplers {
         let w = words(s);
         let place = made.samplers.iter().position(|m| *m == w).unwrap_or_else(|| {
@@ -219,12 +227,15 @@ mod tests {
         let device = &crate::host::host().expect("a device").device;
         for (i, w) in TITLE.iter().enumerate() {
             let name = places(device, &[sampler(w)]);
-            assert_eq!(name, [b"sampler places".as_slice(), &(i as u32).to_le_bytes()].concat());
+            assert_eq!(
+                name,
+                [b"sampler places".as_slice(), &GENERATION.to_le_bytes(), &(i as u32).to_le_bytes()].concat()
+            );
         }
         let mut other = TITLE[0];
         other[4] = 0.25f32.to_bits();
         let name = places(device, &[sampler(&other)]);
-        assert_eq!(name.len(), 14 + 4 + 16);
+        assert_eq!(name.len(), 14 + 4 + 4 + 16);
         assert_eq!(name, places(device, &[sampler(&other)]));
         assert!(places(device, &[]).is_empty());
     }
