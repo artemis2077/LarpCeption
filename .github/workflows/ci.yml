@@ -133,3 +133,20 @@ jobs:
           path: target/release/larp.exe
           retention-days: 7
           if-no-files-found: error
+
+      - name: Stage bin folder (larp.exe + shader-replace)
+        if: github.event_name == 'pull_request' && steps.filter.outputs.code_changed == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path stage/bin | Out-Null
+          Copy-Item target/release/larp.exe stage/bin/
+          Copy-Item -Recurse target/shader-replace stage/bin/shader-replace
+
+      - name: Upload PR bin folder (7-day artifact)
+        if: github.event_name == 'pull_request' && steps.filter.outputs.code_changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: larp-bin-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+          path: stage/
+          retention-days: 7
+          if-no-files-found: error
